@@ -2,7 +2,7 @@
  * One machine: status first, then live telemetry with its own freshness label,
  * so an operator can tell a live number from a stale one.
  */
-import { Box, HStack, SimpleGrid, Text, Tooltip, VStack } from "@chakra-ui/react";
+import { Box, chakra, HStack, SimpleGrid, Text, Tooltip, VStack } from "@chakra-ui/react";
 import type { MachineView } from "../data/types";
 import { formatAge, formatAlertTime } from "../lib/format";
 import { AlertCountChips, DataIssueBadge, MACHINE_STATUS_STYLE, MachineStatusBadge } from "./badges";
@@ -32,10 +32,16 @@ export function MachineCard({
   machine,
   openAlerts,
   now,
+  selected = false,
+  onSelect,
 }: {
   machine: MachineView;
   openAlerts: AlertCounts;
   now: number;
+  /** highlighted as the current alert filter */
+  selected?: boolean;
+  /** when given, the card toggles an alert filter for this machine */
+  onSelect?: () => void;
 }) {
   const style = MACHINE_STATUS_STYLE[machine.status];
   const liveAge = machine.live ? now - machine.live.receivedAt : null;
@@ -44,17 +50,46 @@ export function MachineCard({
 
   return (
     <Box
-      bg="white"
+      bg={selected ? "blue.50" : "white"}
       borderWidth="1px"
+      borderColor={selected ? "blue.400" : undefined}
+      boxShadow={selected ? "0 0 0 1px var(--chakra-colors-blue-400)" : undefined}
       borderLeftWidth="4px"
       borderLeftColor={`${style.color}.500`}
       borderRadius="md"
       p={3}
+      cursor={onSelect ? "pointer" : undefined}
+      _hover={onSelect && !selected ? { borderColor: "gray.300", boxShadow: "sm" } : undefined}
+      // Mouse convenience: click anywhere on the card. Clicks on inner controls
+      // (e.g. the Data check popover) are left alone. The name button is the accessible control.
+      onClick={
+        onSelect
+          ? (e) => {
+              if ((e.target as HTMLElement).closest("button, a, [role=dialog]")) return;
+              onSelect();
+            }
+          : undefined
+      }
     >
       <VStack align="stretch" spacing={2}>
         <HStack justify="space-between" align="start">
           <Box>
-            <Text fontWeight="bold">{machine.name}</Text>
+            {onSelect ? (
+              <chakra.button
+                type="button"
+                fontWeight="bold"
+                textAlign="left"
+                onClick={onSelect}
+                aria-pressed={selected}
+                title={selected ? "Show alerts for all machines" : "Show only this machine's alerts"}
+                _hover={{ textDecoration: "underline" }}
+                _focusVisible={{ outline: "2px solid", outlineColor: "blue.400", outlineOffset: "2px" }}
+              >
+                {machine.name}
+              </chakra.button>
+            ) : (
+              <Text fontWeight="bold">{machine.name}</Text>
+            )}
             <Text fontSize="xs" color="gray.500">{TYPE_LABEL[machine.type] ?? machine.type} · {machine.id}</Text>
           </Box>
           <HStack spacing={2}>

@@ -17,7 +17,6 @@
 import {
   Box,
   Button,
-  ButtonGroup,
   Collapse,
   Container,
   Flex,
@@ -37,6 +36,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AlertList } from "../components/AlertList";
+import { Segmented } from "../components/Segmented";
 import { AlertCountChips, HealthBadge, SEVERITY_STYLE } from "../components/badges";
 import { InfoCircleIcon } from "../components/icons";
 import { EmptyBlock, ErrorBlock, LoadingBlock } from "../components/states";
@@ -131,42 +131,6 @@ function useHoldNewArrivals(ids: string[], enabled: boolean) {
 }
 
 // ------------------------------------------------------------------ small pieces
-
-function Segmented<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  isDisabled,
-}: {
-  label: string;
-  value: T;
-  options: { value: T; label: string }[];
-  onChange: (v: T) => void;
-  isDisabled?: boolean;
-}) {
-  return (
-    <HStack spacing={2} opacity={isDisabled ? 0.4 : 1}>
-      <Text fontSize="xs" fontWeight="bold" color="gray.600" textTransform="uppercase" letterSpacing="wide">
-        {label}
-      </Text>
-      <ButtonGroup size="xs" isAttached variant="outline" isDisabled={isDisabled} role="radiogroup" aria-label={label}>
-        {options.map((o) => (
-          <Button
-            key={o.value}
-            onClick={() => onChange(o.value)}
-            variant={value === o.value ? "solid" : "outline"}
-            colorScheme={value === o.value ? "blue" : "gray"}
-            role="radio"
-            aria-checked={value === o.value}
-          >
-            {o.label}
-          </Button>
-        ))}
-      </ButtonGroup>
-    </HStack>
-  );
-}
 
 const SORT_WORDS: Record<AlertSort, string> = {
   severity: "worst severity first, then newest",

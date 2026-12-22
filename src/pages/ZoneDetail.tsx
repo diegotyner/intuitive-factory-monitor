@@ -1,6 +1,11 @@
 /**
- * Zone detail, the operator's page for one zone, DRAFT.
+ * Zone detail, the operator's page for one zone.
  * Health + why → machines (status + live telemetry + freshness) → this zone's alerts.
+ *
+ * Alert controls (small footprint, in the alerts header):
+ *  - Mode: By severity (default) | By machine | Newest (one time-ordered feed)
+ *  - Severity toggles (icon + open count)
+ *  - Click a machine card → only that machine's alerts (chip with × to clear)
  */
 import {
   Box,
@@ -10,35 +15,113 @@ import {
   Button,
   Collapse,
   Container,
+  CloseButton,
   Flex,
   Heading,
   HStack,
   Icon,
   SimpleGrid,
   Stack,
+  Tag,
+  TagLabel,
   Text,
+  Tooltip,
+  Wrap,
 } from "@chakra-ui/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link as RouterLink, useParams } from "react-router-dom";
 import { AlertList } from "../components/AlertList";
-import { DataIssueBadge, HealthBadge } from "../components/badges";
+import { AlertCountChips, DataIssueBadge, HealthBadge, SEVERITY_STYLE } from "../components/badges";
 import { InfoCircleIcon, WarningTriangleIcon } from "../components/icons";
 import { MachineCard } from "../components/MachineCard";
+import { Segmented } from "../components/Segmented";
 import { EmptyBlock, ErrorBlock, LoadingBlock } from "../components/states";
 import { countOpen } from "../data/deriveZones";
 import { useNow } from "../data/useFeedStatus";
-import type { MachineView } from "../data/types";
+import type { CleanAlert, MachineView, Severity } from "../data/types";
 import { useFloorData } from "../data/useFloorData";
-import { sortAlerts } from "../lib/alertSort";
+import { groupAlerts } from "../lib/alertGroups";
+import { SEVERITY_ORDER, sortAlerts } from "../lib/alertSort";
 import { plural } from "../lib/format";
 
 const STATUS_ORDER: Record<MachineView["status"], number> = { error: 0, unknown: 1, maintenance: 2, idle: 3, running: 4 };
+
+type Mode = "severity" | "machine" | "newest";
+
+const MODE_CAPTION: Record<Mode, string> = {
+  severity: "Grouped by severity · newest first within each group",
+  machine: "Grouped by machine (worst first) · severity, then newest within each",
+  newest: "All alerts, newest first",
+};
+
+/** Alerts for the current mode: grouped with headings, or one flat newest-first list. */
+function ModeList({
+  alerts,
+  mode,
+  pendingAckIds,
+}: {
+  alerts: CleanAlert[];
+  mode: Mode;
+  pendingAckIds: ReadonlySet<string>;
+}) {
+  if (mode === "newest") {
+    return <AlertList alerts={sortAlerts(alerts, { sort: "newest" })} showZone={false} pendingAckIds={pendingAckIds} />;
+  }
+  const groups = groupAlerts(sortAlerts(alerts), mode, []);
+  return (
+    <Stack spacing={4}>
+      {groups.map((g) => {
+        const sev = g.severity ? SEVERITY_STYLE[g.severity] : null;
+        return (
+          <Box key={g.key}>
+            {sev ? (
+              <HStack mb={2} color={`${sev.color}.700`}>
+                <Icon as={sev.icon} />
+                <Text fontWeight="bold" fontSize="sm" textTransform="uppercase" letterSpacing="wide">
+                  {sev.label} · {g.alerts.length}
+                </Text>
+              </HStack>
+            ) : (
+              <HStack mb={2} spacing={3}>
+                <Text fontWeight="bold">{g.label}</Text>
+                <AlertCountChips counts={countOpen(g.alerts)} />
+              </HStack>
+            )}
+            <AlertList alerts={g.alerts} showZone={false} showMachine={mode !== "machine"} pendingAckIds={pendingAckIds} />
+          </Box>
+        );
+      })}
+    </Stack>
+  );
+}
 
 export function ZoneDetail() {
   const { zoneId } = useParams();
   const data = useFloorData();
   const now = useNow(1000);
   const [showAcked, setShowAcked] = useState(false);
+  const [mode, setMode] = useState<Mode>("severity");
+  const [severities, setSeverities] = useState<Set<Severity>>(new Set());
+  const [machineId, setMachineId] = useState<string | null>(null);
+  const alertsRef = useRef<HTMLDivElement>(null);
+
+  const toggleSeverity = (s: Severity) =>
+    setSeverities((prev) => {
+      const next = new Set(prev);
+      if (next.has(s)) next.delete(s);
+      else next.add(s);
+      return next;
+    });
+
+  const selectMachine = (id: string) => {
+    const selecting = machineId !== id;
+    setMachineId(selecting ? id : null);
+    // Selecting a machine changes the list below; bring it into view if it's off-screen.
+    const el = alertsRef.current;
+    if (selecting && el && el.getBoundingClientRect().top > window.innerHeight - 120) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   const crumbs = (name?: string) => (
     <Breadcrumb fontSize="sm" color="gray.600" mb={2}>
@@ -84,8 +167,19 @@ export function ZoneDetail() {
     (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.name.localeCompare(b.name)
   );
   const zoneAlerts = sortAlerts(data.alerts.filter((a) => a.zoneId === zone.id));
-  const open = zoneAlerts.filter((a) => !a.acknowledged);
-  const acked = zoneAlerts.filter((a) => a.acknowledged);
+  // Machine filter first; severity toggle counts are computed on that subset.
+  const machineScoped = machineId ? zoneAlerts.filter((a) => a.machineId === machineId) : zoneAlerts;
+  const shown = severities.size ? machineScoped.filter((a) => severities.has(a.severity)) : machineScoped;
+  const open = shown.filter((a) => !a.acknowledged);
+  const acked = shown.filter((a) => a.acknowledged);
+  const openBySeverity = countOpen(machineScoped);
+  const selectedMachine = machineId ? zone.machines.find((m) => m.id === machineId) : undefined;
+  const selectedName = selectedMachine?.name ?? zoneAlerts.find((a) => a.machineId === machineId)?.machineName ?? machineId;
+  const filtersActive = severities.size > 0 || machineId !== null;
+  const clearFilters = () => {
+    setSeverities(new Set());
+    setMachineId(null);
+  };
   const zoneIssues = zone.issues.filter((i) => i.field !== "health");
 
   return (
@@ -125,7 +219,12 @@ export function ZoneDetail() {
         </Box>
 
         <Box>
-          <Heading size="md" mb={3}>Machines</Heading>
+          <Flex justify="space-between" align="baseline" mb={3}>
+            <Heading size="md">Machines</Heading>
+            {machines.length > 1 && (
+              <Text fontSize="sm" color="gray.500">Click a machine to see only its alerts</Text>
+            )}
+          </Flex>
           {machines.length ? (
             <SimpleGrid columns={{ base: 1, md: 2, xl: 3 }} spacing={3}>
               {machines.map((m) => (
@@ -134,6 +233,8 @@ export function ZoneDetail() {
                   machine={m}
                   now={now}
                   openAlerts={countOpen(zoneAlerts.filter((a) => a.machineId === m.id))}
+                  selected={machineId === m.id}
+                  onSelect={() => selectMachine(m.id)}
                 />
               ))}
             </SimpleGrid>
@@ -142,12 +243,85 @@ export function ZoneDetail() {
           )}
         </Box>
 
-        <Box>
-          <Heading size="md" mb={3}>Alerts in {zone.name} ({open.length} open)</Heading>
+        <Box ref={alertsRef} scrollMarginTop={4}>
+          <Flex justify="space-between" align="center" wrap="wrap" gap={3} mb={2}>
+            <Heading size="md">
+              Alerts{machineId ? ` · ${selectedName}` : ` in ${zone.name}`} ({open.length} open)
+            </Heading>
+            {zoneAlerts.length > 0 && (
+              <HStack spacing={4} wrap="wrap">
+                <HStack spacing={1} role="group" aria-label="Filter by severity">
+                  {SEVERITY_ORDER.filter((s) => s !== "other" || openBySeverity.other > 0).map((s) => {
+                    const st = SEVERITY_STYLE[s];
+                    const on = severities.has(s);
+                    return (
+                      <Tooltip key={s} label={`${on ? "Showing" : "Show only"} ${st.label.toLowerCase()}`} openDelay={300}>
+                        <Button
+                          size="xs"
+                          variant={on ? "solid" : "outline"}
+                          colorScheme={st.color}
+                          leftIcon={<Icon as={st.icon} />}
+                          onClick={() => toggleSeverity(s)}
+                          aria-pressed={on}
+                          aria-label={`${st.label}: ${openBySeverity[s]} open`}
+                        >
+                          {openBySeverity[s]}
+                        </Button>
+                      </Tooltip>
+                    );
+                  })}
+                </HStack>
+                <Segmented
+                  label="View"
+                  value={mode}
+                  onChange={setMode}
+                  options={[
+                    { value: "severity", label: "By severity" },
+                    { value: "machine", label: "By machine" },
+                    { value: "newest", label: "Newest" },
+                  ]}
+                />
+              </HStack>
+            )}
+          </Flex>
+
+          {zoneAlerts.length > 0 && (
+            <Wrap spacing={2} align="center" mb={3}>
+              <Text fontSize="sm" color="gray.600">{MODE_CAPTION[mode]}</Text>
+              {machineId && (
+                <Tag size="sm" colorScheme="blue" borderRadius="full">
+                  <TagLabel>Machine: {selectedName}</TagLabel>
+                  <CloseButton size="sm" ml={1} onClick={() => setMachineId(null)} aria-label={`Stop filtering to ${selectedName}`} />
+                </Tag>
+              )}
+              {[...severities].map((s) => (
+                <Tag key={s} size="sm" colorScheme={SEVERITY_STYLE[s].color} borderRadius="full">
+                  <TagLabel>{SEVERITY_STYLE[s].label}</TagLabel>
+                  <CloseButton size="sm" ml={1} onClick={() => toggleSeverity(s)} aria-label={`Stop filtering to ${SEVERITY_STYLE[s].label}`} />
+                </Tag>
+              ))}
+              {filtersActive && (
+                <Button size="xs" variant="link" colorScheme="blue" onClick={clearFilters}>Clear filters</Button>
+              )}
+            </Wrap>
+          )}
+
           {open.length ? (
-            <AlertList alerts={open} showZone={false} pendingAckIds={data.pendingAckIds} />
+            <ModeList alerts={open} mode={mode} pendingAckIds={data.pendingAckIds} />
+          ) : openBySeverity.total > 0 ? (
+            // Open alerts exist for this zone/machine, but the severity toggles hide them all.
+            <EmptyBlock
+              title="No alerts match these filters"
+              detail={`${plural(openBySeverity.total, "open alert")} hidden by the severity filter.`}
+              icon={InfoCircleIcon}
+              color="gray"
+              action={<Button size="sm" onClick={() => setSeverities(new Set())}>Show all severities</Button>}
+            />
           ) : (
-            <EmptyBlock title="No open alerts in this zone" detail="New alerts appear here automatically." />
+            <EmptyBlock
+              title={machineId ? `No open alerts for ${selectedName}` : "No open alerts in this zone"}
+              detail="New alerts appear here automatically."
+            />
           )}
           {acked.length > 0 && (
             <Box mt={3}>
@@ -156,7 +330,7 @@ export function ZoneDetail() {
               </Button>
               <Collapse in={showAcked} animateOpacity>
                 <Box mt={2}>
-                  <AlertList alerts={acked} showZone={false} pendingAckIds={data.pendingAckIds} />
+                  <ModeList alerts={acked} mode={mode} pendingAckIds={data.pendingAckIds} />
                 </Box>
               </Collapse>
             </Box>
