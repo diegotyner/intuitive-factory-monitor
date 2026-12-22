@@ -2,7 +2,7 @@
  * Zone summary card: health first, then why, then machine + alert counts.
  * The whole card links to the zone's detail page.
  */
-import { Box, Divider, HStack, Icon, LinkBox, LinkOverlay, Text, Tooltip, VStack } from "@chakra-ui/react";
+import { Box, HStack, Icon, LinkBox, LinkOverlay, Text, Tooltip, VStack } from "@chakra-ui/react";
 import { Link as RouterLink } from "react-router-dom";
 import type { ZoneView } from "../data/types";
 import { plural } from "../lib/format";
@@ -30,11 +30,11 @@ export function ZoneCard({ zone }: { zone: ZoneView }) {
       borderTopWidth="6px"
       borderTopColor={`${style.color}.500`}
       borderRadius="lg"
-      p={4}
+      p={3}
       _hover={{ shadow: "md" }}
       transition="box-shadow 0.15s"
     >
-      <VStack align="stretch" spacing={3}>
+      <VStack align="stretch" spacing={2}>
         <HStack justify="space-between" align="start">
           <LinkOverlay as={RouterLink} to={`/zones/${zone.id}`}>
             <Text fontSize="lg" fontWeight="bold" lineHeight="short">
@@ -59,12 +59,10 @@ export function ZoneCard({ zone }: { zone: ZoneView }) {
         )}
 
         {zone.derivedHealthReasons.length > 0 && !zone.healthMismatch && (
-          <Text fontSize="sm" color="gray.700" noOfLines={2}>
+          <Text fontSize="sm" color="gray.700" noOfLines={1} title={zone.derivedHealthReasons.join(" · ")}>
             {zone.derivedHealthReasons.join(" · ")}
           </Text>
         )}
-
-        <Divider />
 
         <Box>
           <Text fontSize="xs" color="gray.500" textTransform="uppercase" letterSpacing="wide" mb={1}>

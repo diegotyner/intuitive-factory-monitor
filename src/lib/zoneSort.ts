@@ -18,6 +18,12 @@ export function compareZonesByUrgency(a: ZoneView, b: ZoneView): number {
   );
 }
 
+/** Decided: "needs attention" follows the SERVER's health (so it always agrees with zone badges). */
 export function needsAttention(z: ZoneView): boolean {
-  return z.health !== "healthy" || z.derivedHealth !== "healthy";
+  return z.health !== "healthy";
+}
+
+/** Server says healthy, but machine/alert data disagrees: listed separately as a flag. */
+export function isFlagged(z: ZoneView): boolean {
+  return z.health === "healthy" && z.healthMismatch;
 }

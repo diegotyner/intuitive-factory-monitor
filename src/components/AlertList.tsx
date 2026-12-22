@@ -35,19 +35,27 @@ export function useAcknowledgeWithFeedback() {
     });
 }
 
+interface RowOptions {
+  showZone: boolean;
+  showMachine: boolean;
+  /** single-line rows for dense views (Overview) */
+  compact: boolean;
+}
+
 function AlertRow({
   alert,
-  showZone,
   pending,
   onAck,
   now,
+  showZone,
+  showMachine,
+  compact,
 }: {
   alert: CleanAlert;
-  showZone: boolean;
   pending: boolean;
   onAck: (a: CleanAlert) => void;
   now: number;
-}) {
+} & RowOptions) {
   const style = SEVERITY_STYLE[alert.severity];
   const isNew = alert.source === "live" && alert.timestamp && now - alert.timestamp.getTime() < NEW_MS;
   const open = !alert.acknowledged;
@@ -60,35 +68,41 @@ function AlertRow({
       borderLeftColor={open ? `${style.color}.500` : "gray.200"}
       borderRadius="md"
       px={3}
-      py={2}
+      py={compact ? 1 : 2}
       gap={3}
       align={{ base: "start", md: "center" }}
       direction={{ base: "column", md: "row" }}
       opacity={open ? 1 : 0.7}
     >
-      <Box minW="120px">
+      <Box minW={compact ? "110px" : "120px"}>
         <SeverityBadge severity={alert.severity} size="sm" />
       </Box>
 
-      <VStack align="start" spacing={0} flex="1" minW={0}>
-        <HStack spacing={2}>
-          <Text fontWeight={open ? "semibold" : "normal"} noOfLines={2}>
+      <Flex
+        direction={compact ? { base: "column", lg: "row" } : "column"}
+        align={compact ? { base: "start", lg: "baseline" } : "start"}
+        gap={compact ? { base: 0, lg: 2 } : 0}
+        flex="1"
+        minW={0}
+      >
+        <HStack spacing={2} minW={0}>
+          <Text fontWeight={open ? "semibold" : "normal"} noOfLines={compact ? 1 : 2} fontSize={compact ? "sm" : "md"}>
             {alert.message}
           </Text>
           {isNew && <Badge colorScheme="blue" variant="solid" fontSize="2xs">New</Badge>}
         </HStack>
-        <Text fontSize="sm" color="gray.600">
-          {alert.machineName}
-          {showZone && (
-            <>
-              {" · "}
+        {(showMachine || showZone) && (
+          <Text fontSize="sm" color="gray.600" whiteSpace="nowrap">
+            {showMachine && alert.machineName}
+            {showMachine && showZone && " · "}
+            {showZone && (
               <Link as={RouterLink} to={`/zones/${alert.zoneId}`} color="blue.700">
                 {alert.zoneName}
               </Link>
-            </>
-          )}
-        </Text>
-      </VStack>
+            )}
+          </Text>
+        )}
+      </Flex>
 
       <HStack spacing={3} flexShrink={0}>
         <DataIssueBadge issues={alert.issues} />
@@ -101,9 +115,9 @@ function AlertRow({
         >
           {formatAlertTime(alert.timestamp, new Date(now))}
         </Text>
-        <Box minW="130px" textAlign="right">
+        <Box minW={compact ? "110px" : "130px"} textAlign="right">
           {open ? (
-            <Button size="sm" colorScheme={style.color} variant="outline" onClick={() => onAck(alert)}>
+            <Button size={compact ? "xs" : "sm"} colorScheme={style.color} variant="outline" onClick={() => onAck(alert)}>
               Acknowledge
             </Button>
           ) : (
@@ -120,19 +134,29 @@ function AlertRow({
 
 export function AlertList({
   alerts,
-  showZone = true,
   pendingAckIds,
+  showZone = true,
+  showMachine = true,
+  compact = false,
 }: {
   alerts: CleanAlert[];
-  showZone?: boolean;
   pendingAckIds: ReadonlySet<string>;
-}) {
+} & Partial<RowOptions>) {
   const onAck = useAcknowledgeWithFeedback();
   const now = useNow(15_000); // only drives the "New" tag; no need to tick every second
   return (
-    <VStack align="stretch" spacing={2}>
+    <VStack align="stretch" spacing={compact ? 1.5 : 2}>
       {alerts.map((a) => (
-        <AlertRow key={a.id} alert={a} showZone={showZone} pending={pendingAckIds.has(a.id)} onAck={onAck} now={now} />
+        <AlertRow
+          key={a.id}
+          alert={a}
+          pending={pendingAckIds.has(a.id)}
+          onAck={onAck}
+          now={now}
+          showZone={showZone}
+          showMachine={showMachine}
+          compact={compact}
+        />
       ))}
     </VStack>
   );

@@ -39,3 +39,29 @@ describe("sortAlerts", () => {
     ]);
   });
 });
+
+describe("sortAlerts options", () => {
+  const list = [
+    a("old", { timestamp: new Date("2025-09-14T08:00:00Z"), severity: "critical" }),
+    a("new", { timestamp: new Date("2025-09-14T12:00:00Z"), severity: "info" }),
+    a("unknown", { timestamp: null, severity: "critical" }),
+    a("acked-newest", { timestamp: new Date("2025-09-14T13:00:00Z"), acknowledged: true }),
+  ];
+
+  it("newest first, time unknown last, acked last by default", () => {
+    expect(sortAlerts(list, { sort: "newest" }).map((x) => x.id)).toEqual(["new", "old", "unknown", "acked-newest"]);
+  });
+
+  it("oldest first still puts time unknown last", () => {
+    expect(sortAlerts(list, { sort: "oldest" }).map((x) => x.id)).toEqual(["old", "new", "unknown", "acked-newest"]);
+  });
+
+  it("mixes acknowledged alerts in when ackedLast is off", () => {
+    expect(sortAlerts(list, { sort: "newest", ackedLast: false }).map((x) => x.id)).toEqual([
+      "acked-newest",
+      "new",
+      "old",
+      "unknown",
+    ]);
+  });
+});

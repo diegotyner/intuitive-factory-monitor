@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Badge, Box, Flex, Heading, HStack, Button } from "@chakra-ui/react";
-import { StatusBar } from "./components/StatusBar";
+import { ConnectionStatus } from "./components/ConnectionStatus";
 import { useFloorData } from "./data/useFloorData";
 import { ZoneDetail } from "./pages/ZoneDetail";
 import { Dashboard } from "./pages/Dashboard";
@@ -54,9 +54,10 @@ function NavBar() {
   const urgent = totals.openAlerts.critical + totals.openAlerts.other;
   return (
     <Box bg="gray.800" color="white" px={6} py={3}>
-      <Flex justify="space-between" align="center">
-        <Heading size="md" as={Link} to="/">Factory Monitor</Heading>
-        <HStack spacing={2}>
+      <Flex justify="space-between" align="center" gap={4} wrap="wrap">
+        <HStack spacing={6}>
+          <Heading size="md" as={Link} to="/" whiteSpace="nowrap">Factory Monitor</Heading>
+          <HStack spacing={1} as="nav" aria-label="Main">
           <NavItem to="/" end>Overview</NavItem>
           <NavItem to="/alerts">
             Alerts
@@ -72,7 +73,9 @@ function NavBar() {
               Dev
             </Button>
           )}
+          </HStack>
         </HStack>
+        <ConnectionStatus />
       </Flex>
     </Box>
   );
@@ -111,7 +114,6 @@ function App() {
         <BrowserRouter>
           <Box minH="100vh" bg="gray.50">
             <NavBar />
-            <StatusBar />
             <Box as="main">
               <Pages />
             </Box>
