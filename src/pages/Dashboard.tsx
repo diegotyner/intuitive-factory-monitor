@@ -3,8 +3,7 @@
  * Goal: fits one screen (1440×900) with the default data.
  *
  * Reading order:
- *  1. "N zones need attention" + the unhealthy zones with their status (server health),
- *     plus zones where floor data disagrees with a "healthy" server report.
+ *  1. "N zones need attention" + the unhealthy zones with their status (server health).
  *  2. Compact boxes: open alerts · zones · machines (all counted from lists).
  *  3. Zones, most urgent first.
  *  4. The worst open alerts (compact rows), link to the full list.
@@ -24,30 +23,26 @@ import {
   MACHINE_STATUS_ORDER,
   MACHINE_STATUS_STYLE,
 } from "../components/badges";
-import { CheckCircleIcon, WarningTriangleIcon } from "../components/icons";
+import { CheckCircleIcon } from "../components/icons";
 import { EmptyBlock, ErrorBlock, LoadingBlock } from "../components/states";
 import { ZoneCard } from "../components/ZoneCard";
 import type { ZoneView } from "../data/types";
 import { useFloorData } from "../data/useFloorData";
 import { sortAlerts } from "../lib/alertSort";
 import { plural } from "../lib/format";
-import { compareZonesByUrgency, isFlagged, needsAttention } from "../lib/zoneSort";
+import { compareZonesByUrgency, needsAttention } from "../lib/zoneSort";
 
 const TOP_ALERTS = 5;
 
 function Headline({ zones }: { zones: ZoneView[] }) {
   const attention = zones.filter(needsAttention).sort(compareZonesByUrgency);
-  const flagged = zones.filter(isFlagged).sort(compareZonesByUrgency);
 
   if (!attention.length) {
     return (
-      <Stack spacing={1}>
-        <HStack spacing={2} color="green.700">
-          <Icon as={CheckCircleIcon} boxSize={6} />
-          <Heading size="lg">All zones healthy</Heading>
-        </HStack>
-        {flagged.length > 0 && <FlaggedLine zones={flagged} />}
-      </Stack>
+      <HStack spacing={2} color="green.700">
+        <Icon as={CheckCircleIcon} boxSize={6} />
+        <Heading size="lg">All zones healthy</Heading>
+      </HStack>
     );
   }
 
@@ -67,23 +62,7 @@ function Headline({ zones }: { zones: ZoneView[] }) {
           </WrapItem>
         ))}
       </Wrap>
-      {flagged.length > 0 && <FlaggedLine zones={flagged} />}
     </Stack>
-  );
-}
-
-/** Zones the server calls healthy but our machine/alert data doesn't. */
-function FlaggedLine({ zones }: { zones: ZoneView[] }) {
-  return (
-    <HStack spacing={2} color="orange.700" fontSize="sm" wrap="wrap">
-      <Icon as={WarningTriangleIcon} />
-      <Text>Server says healthy, but floor data disagrees:</Text>
-      {zones.map((z) => (
-        <Button key={z.id} as={RouterLink} to={`/zones/${z.id}`} size="xs" variant="link" colorScheme="orange" title={z.derivedHealthReasons.join("; ")}>
-          {z.name} (suggests {z.derivedHealth})
-        </Button>
-      ))}
-    </HStack>
   );
 }
 

@@ -32,7 +32,7 @@ import { useRef, useState } from "react";
 import { Link as RouterLink, useParams } from "react-router-dom";
 import { AlertList } from "../components/AlertList";
 import { AlertCountChips, DataIssueBadge, HealthBadge, SEVERITY_STYLE } from "../components/badges";
-import { InfoCircleIcon, WarningTriangleIcon } from "../components/icons";
+import { InfoCircleIcon } from "../components/icons";
 import { MachineCard } from "../components/MachineCard";
 import { Segmented } from "../components/Segmented";
 import { EmptyBlock, ErrorBlock, LoadingBlock } from "../components/states";
@@ -203,19 +203,6 @@ export function ZoneDetail() {
             {plural(zone.machineCount, "machine")} · {plural(zone.openAlerts.total, "open alert")}
           </Text>
 
-          {zone.healthMismatch ? (
-            <HStack mt={3} p={3} bg="orange.50" borderWidth="1px" borderColor="orange.200" borderRadius="md" align="start">
-              <Icon as={WarningTriangleIcon} color="orange.600" mt={0.5} />
-              <Text fontSize="sm" color="orange.900">
-                Server reports <b>{zone.health}</b>, but floor data suggests <b>{zone.derivedHealth}</b>:{" "}
-                {zone.derivedHealthReasons.join("; ")}.
-              </Text>
-            </HStack>
-          ) : (
-            zone.derivedHealthReasons.length > 0 && (
-              <Text mt={2} fontSize="sm" color="gray.700">Why: {zone.derivedHealthReasons.join("; ")}.</Text>
-            )
-          )}
         </Box>
 
         <Box>

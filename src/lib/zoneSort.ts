@@ -22,8 +22,3 @@ export function compareZonesByUrgency(a: ZoneView, b: ZoneView): number {
 export function needsAttention(z: ZoneView): boolean {
   return z.health !== "healthy";
 }
-
-/** Server says healthy, but machine/alert data disagrees: listed separately as a flag. */
-export function isFlagged(z: ZoneView): boolean {
-  return z.health === "healthy" && z.healthMismatch;
-}

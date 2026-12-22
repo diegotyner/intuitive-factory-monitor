@@ -2,7 +2,7 @@
  * Zone summary card: health first, then why, then machine + alert counts.
  * The whole card links to the zone's detail page.
  */
-import { Box, HStack, Icon, LinkBox, LinkOverlay, Text, Tooltip, VStack } from "@chakra-ui/react";
+import { Box, HStack, Icon, LinkBox, LinkOverlay, Text, VStack } from "@chakra-ui/react";
 import { Link as RouterLink } from "react-router-dom";
 import type { ZoneView } from "../data/types";
 import { plural } from "../lib/format";
@@ -14,7 +14,6 @@ import {
   MACHINE_STATUS_ORDER,
   MACHINE_STATUS_STYLE,
 } from "./badges";
-import { WarningTriangleIcon } from "./icons";
 
 export function ZoneCard({ zone }: { zone: ZoneView }) {
   const style = HEALTH_STYLE[zone.health];
@@ -44,21 +43,8 @@ export function ZoneCard({ zone }: { zone: ZoneView }) {
           <HealthBadge health={zone.health} />
         </HStack>
 
-        {zone.healthMismatch && (
-          <Tooltip
-            hasArrow
-            label={`Server reports ${zone.health}. Based on machines and alerts: ${zone.derivedHealthReasons.join("; ")}.`}
-          >
-            <HStack spacing={1} color="orange.700" fontSize="sm" tabIndex={0} position="relative" zIndex={1}>
-              <Icon as={WarningTriangleIcon} />
-              <Text>
-                Floor data suggests <b>{zone.derivedHealth}</b>
-              </Text>
-            </HStack>
-          </Tooltip>
-        )}
-
-        {zone.derivedHealthReasons.length > 0 && !zone.healthMismatch && (
+        {/* Plain facts (machines in error, open alerts). Health shown is always the server's. */}
+        {zone.derivedHealthReasons.length > 0 && (
           <Text fontSize="sm" color="gray.700" noOfLines={1} title={zone.derivedHealthReasons.join(" · ")}>
             {zone.derivedHealthReasons.join(" · ")}
           </Text>

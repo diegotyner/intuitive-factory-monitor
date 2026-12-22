@@ -23,7 +23,6 @@ import {
 } from "@chakra-ui/react";
 import { Link as RouterLink } from "react-router-dom";
 import { HEALTH_STYLE, HealthBadge, MACHINE_STATUS_ORDER, MACHINE_STATUS_STYLE } from "../components/badges";
-import { WarningTriangleIcon } from "../components/icons";
 import { EmptyBlock, ErrorBlock, LoadingBlock } from "../components/states";
 import { countOpen } from "../data/deriveZones";
 import type { CleanAlert, MachineView, ZoneView } from "../data/types";
@@ -96,11 +95,6 @@ function ZoneRegion({ zone, alerts }: { zone: ZoneView; alerts: CleanAlert[] }) 
           <Heading size="sm">{zone.name}</Heading>
         </LinkOverlay>
         <HStack spacing={2}>
-          {zone.healthMismatch && (
-            <Tooltip hasArrow label={`Floor data suggests ${zone.derivedHealth}: ${zone.derivedHealthReasons.join("; ")}`}>
-              <Box position="relative" zIndex={1} tabIndex={0} color="orange.600"><Icon as={WarningTriangleIcon} /></Box>
-            </Tooltip>
-          )}
           <HealthBadge health={zone.health} size="sm" />
         </HStack>
       </Flex>
