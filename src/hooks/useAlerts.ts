@@ -13,5 +13,7 @@ export function useAlerts(filters?: { severity?: string; zone?: string }) {
       if (!response.ok) throw new Error("Failed to fetch alerts");
       return response.json();
     },
+    // The socket only pushes new alerts; polling picks up acks, clears and scenario swaps.
+    refetchInterval: 15000,
   });
 }

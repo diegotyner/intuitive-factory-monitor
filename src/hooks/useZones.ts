@@ -9,5 +9,7 @@ export function useZones() {
       if (!response.ok) throw new Error("Failed to fetch zones");
       return response.json();
     },
+    // Zone health isn't pushed over the socket, so poll for changes.
+    refetchInterval: 60000,
   });
 }
