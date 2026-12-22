@@ -1,34 +1,33 @@
 /**
- * Pure: combine machines, live telemetry and clean alerts into zone views.
+ * Pure: combine clean zones, clean machines, live telemetry and clean alerts into zone views.
  *
  * Rules (AGENT-PLAN.md):
- *  - Main `health` = API value; our derived health + reasons kept alongside, mismatch recorded.
+ *  - Main `health` = API value ("unknown" if unrecognized); our derived health + reasons
+ *    kept alongside, mismatch recorded.
  *  - Machine counts come from the machine list; the reported count is kept, mismatch recorded.
  *  - Telemetry: live reading if we have one, else REST; both kept.
+ *  - Machines whose zone isn't in the zone list appear in a synthetic "Unassigned" zone.
  */
-import type { Machine, Zone } from "../types";
-import type {
-  AlertCounts,
-  CleanAlert,
-  DataIssue,
-  Health,
-  MachineView,
-  TelemetryReading,
-  ZoneView,
+import {
+  UNASSIGNED_ZONE_ID,
+  type AlertCounts,
+  type CleanAlert,
+  type CleanMachine,
+  type CleanZone,
+  type DataIssue,
+  type DerivedHealth,
+  type MachineView,
+  type TelemetryReading,
+  type ZoneView,
 } from "./types";
 
 export function buildMachineViews(
-  machines: Machine[],
+  machines: CleanMachine[],
   telemetry: ReadonlyMap<string, TelemetryReading>
 ): MachineView[] {
   return machines.map((m) => {
     const live = telemetry.get(m.id) ?? null;
-    return {
-      ...m,
-      restTelemetry: m.telemetry,
-      live,
-      currentTelemetry: live?.telemetry ?? m.telemetry,
-    };
+    return { ...m, live, currentTelemetry: live?.telemetry ?? m.restTelemetry };
   });
 }
 
@@ -47,66 +46,100 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
  * - faulted:  any machine in error, or any unacknowledged critical (or unrecognized-severity) alert
- * - degraded: any machine in maintenance, or any unacknowledged warning
+ * - degraded: any machine in maintenance or with an unrecognized status, or any unacknowledged warning
  * - healthy:  otherwise (idle machines and info alerts don't count)
  */
 export function deriveZoneHealth(
-  machines: Machine[],
+  machines: Pick<CleanMachine, "name" | "status">[],
   zoneAlerts: CleanAlert[]
-): { health: Health; reasons: string[] } {
+): { health: DerivedHealth; reasons: string[] } {
   const faulted: string[] = [];
   const degraded: string[] = [];
 
   for (const m of machines) {
     if (m.status === "error") faulted.push(`${m.name} is in error`);
     else if (m.status === "maintenance") degraded.push(`${m.name} is in maintenance`);
+    else if (m.status === "unknown") degraded.push(`${m.name} has an unknown status`);
   }
   const open = countOpen(zoneAlerts);
-  if (open.critical) faulted.push(`${plural(open.critical, "unacknowledged critical alert")}`);
+  if (open.critical) faulted.push(plural(open.critical, "unacknowledged critical alert"));
   if (open.other) faulted.push(`${plural(open.other, "unacknowledged alert")} with unrecognized severity`);
-  if (open.warning) degraded.push(`${plural(open.warning, "unacknowledged warning")}`);
+  if (open.warning) degraded.push(plural(open.warning, "unacknowledged warning"));
 
   if (faulted.length) return { health: "faulted", reasons: [...faulted, ...degraded] };
   if (degraded.length) return { health: "degraded", reasons: degraded };
   return { health: "healthy", reasons: [] };
 }
 
-export function buildZoneViews(zones: Zone[], machines: MachineView[], alerts: CleanAlert[]): ZoneView[] {
-  return zones.map((z) => {
-    const zoneMachines = machines.filter((m) => m.zoneId === z.id);
-    const zoneAlerts = alerts.filter((a) => a.zoneId === z.id);
-    const { health: derivedHealth, reasons } = deriveZoneHealth(zoneMachines, zoneAlerts);
+function zoneView(zone: CleanZone, unassigned: boolean, machines: MachineView[], alerts: CleanAlert[]): ZoneView {
+  const zoneMachines = machines.filter((m) => m.zoneId === zone.id);
+  const zoneAlerts = alerts.filter((a) => a.zoneId === zone.id);
+  const { health: derivedHealth, reasons } = deriveZoneHealth(zoneMachines, zoneAlerts);
 
-    const issues: DataIssue[] = [];
-    if (z.machineCount !== zoneMachines.length) {
-      issues.push({
-        field: "machineCount",
-        received: z.machineCount,
-        used: zoneMachines.length,
-        note: `${z.name} reports ${z.machineCount} machines; ${zoneMachines.length} found in the machine list`,
-      });
-    }
-    if (z.health !== derivedHealth) {
-      issues.push({
-        field: "health",
-        received: z.health,
-        used: z.health,
-        note: `API says ${z.name} is ${z.health}; machine and alert data suggest ${derivedHealth}`,
-      });
-    }
+  const issues: DataIssue[] = [...zone.issues];
+  if (zone.reportedMachineCount !== null && zone.reportedMachineCount !== zoneMachines.length) {
+    issues.push({
+      field: "machineCount",
+      received: zone.reportedMachineCount,
+      used: zoneMachines.length,
+      note: `${zone.name} reports ${zone.reportedMachineCount} machines; ${zoneMachines.length} found in the machine list`,
+    });
+  }
+  // Only compare when the API gave a recognizable health ("unknown" already has its own issue).
+  const healthMismatch = zone.health !== "unknown" && zone.health !== derivedHealth;
+  if (healthMismatch) {
+    issues.push({
+      field: "health",
+      received: zone.health,
+      used: zone.health,
+      note: `API says ${zone.name} is ${zone.health}; machine and alert data suggest ${derivedHealth}`,
+    });
+  }
 
-    return {
-      id: z.id,
-      name: z.name,
-      health: z.health,
-      derivedHealth,
-      derivedHealthReasons: reasons,
-      healthMismatch: z.health !== derivedHealth,
-      machines: zoneMachines,
-      machineCount: zoneMachines.length,
-      reportedMachineCount: z.machineCount,
-      openAlerts: countOpen(zoneAlerts),
-      issues,
-    };
-  });
+  return {
+    id: zone.id,
+    name: zone.name,
+    health: zone.health,
+    derivedHealth,
+    unassigned,
+    derivedHealthReasons: reasons,
+    healthMismatch,
+    machines: zoneMachines,
+    machineCount: zoneMachines.length,
+    reportedMachineCount: zone.reportedMachineCount,
+    openAlerts: countOpen(zoneAlerts),
+    issues,
+  };
+}
+
+export function buildZoneViews(zones: CleanZone[], machines: MachineView[], alerts: CleanAlert[]): ZoneView[] {
+  const views = zones.map((z) => zoneView(z, false, machines, alerts));
+
+  // Synthetic zone so machines (and their alerts) with an unknown zone never disappear.
+  const orphanMachines = machines.some((m) => m.zoneId === UNASSIGNED_ZONE_ID);
+  const orphanAlerts = alerts.some((a) => a.zoneId === UNASSIGNED_ZONE_ID);
+  if (orphanMachines || orphanAlerts) {
+    views.push(
+      zoneView(
+        {
+          id: UNASSIGNED_ZONE_ID,
+          name: "Unassigned",
+          health: "unknown",
+          reportedMachineCount: null,
+          issues: [
+            {
+              field: "zoneId",
+              received: null,
+              used: UNASSIGNED_ZONE_ID,
+              note: "These machines reference a zone that isn't in the zone list",
+            },
+          ],
+        },
+        true,
+        machines,
+        alerts
+      )
+    );
+  }
+  return views;
 }

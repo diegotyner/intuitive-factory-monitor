@@ -9,20 +9,26 @@
  *      `zoneName` that is just the (correct) zone id
  *  - Ambiguity fails safe: unknown severity → "other", bad ack → unacknowledged.
  */
-import type { Machine, Zone } from "../types";
-import type { AlertIssue, CleanAlert, Severity } from "./types";
+import { UNASSIGNED_ZONE_ID, type AlertIssue, type CleanAlert, type CleanMachine, type Severity } from "./types";
+
+/** Only what alert normalization needs from machines and zones. */
+type MachineRef = Pick<CleanMachine, "id" | "name" | "zoneId">;
+type ZoneRef = { id: string; name: string };
 
 export interface Lookups {
-  machinesById: ReadonlyMap<string, Machine>;
-  zonesById: ReadonlyMap<string, Zone>;
+  machinesById: ReadonlyMap<string, MachineRef>;
+  zonesById: ReadonlyMap<string, ZoneRef>;
   /** false until machines + zones have loaded; "unknown machine/zone" checks are skipped until then */
   ready: boolean;
 }
 
-export function buildLookups(machines: Machine[] | undefined, zones: Zone[] | undefined): Lookups {
+export const UNASSIGNED_ZONE: ZoneRef = { id: UNASSIGNED_ZONE_ID, name: "Unassigned" };
+
+/** Pass cleaned machines/zones (normalizeStructure). The synthetic Unassigned zone is always included. */
+export function buildLookups(machines: MachineRef[] | undefined, zones: ZoneRef[] | undefined): Lookups {
   return {
     machinesById: new Map((machines ?? []).map((m) => [m.id, m])),
-    zonesById: new Map((zones ?? []).map((z) => [z.id, z])),
+    zonesById: new Map([...(zones ?? []), UNASSIGNED_ZONE].map((z) => [z.id, z])),
     ready: machines !== undefined && zones !== undefined,
   };
 }
@@ -95,8 +101,9 @@ export function normalizeAlert(
 
   // ---- zone: the machine's zone wins over what the alert claims ----
   const reportedZoneId = str(r.zoneId);
-  const zoneId = machine?.zoneId ?? reportedZoneId ?? "unknown";
-  if (machine && reportedZoneId && reportedZoneId !== machine.zoneId) {
+  const machineZoneKnown = machine && machine.zoneId !== UNASSIGNED_ZONE_ID;
+  let zoneId = (machineZoneKnown ? machine.zoneId : null) ?? reportedZoneId ?? UNASSIGNED_ZONE_ID;
+  if (machineZoneKnown && reportedZoneId && reportedZoneId !== machine.zoneId) {
     issue(
       "zoneId",
       "conflict",
@@ -105,11 +112,14 @@ export function normalizeAlert(
       `Alert says zone "${reportedZoneId}", but ${machine.name} is in "${machine.zoneId}"`
     );
   } else if (!machine && !reportedZoneId) {
-    issue("zoneId", "missing", r.zoneId, null, "Alert has no zone and its machine is unknown");
+    issue("zoneId", "missing", r.zoneId, "Unassigned", "Alert has no zone and its machine is unknown; shown under Unassigned");
   }
-  const zone = lookups.zonesById.get(zoneId);
-  if (lookups.ready && !zone && zoneId !== "unknown") {
-    issue("zoneId", "invalid", zoneId, null, `Zone "${zoneId}" is not in the zone list`);
+  let zone = lookups.zonesById.get(zoneId);
+  if (lookups.ready && !zone) {
+    // Nothing disappears: alerts for zones we don't know go to the synthetic Unassigned zone.
+    issue("zoneId", "invalid", zoneId, "Unassigned", `Zone "${zoneId}" is not in the zone list; shown under Unassigned`);
+    zoneId = UNASSIGNED_ZONE_ID;
+    zone = lookups.zonesById.get(UNASSIGNED_ZONE_ID);
   }
 
   // ---- zone name ----
@@ -120,7 +130,7 @@ export function normalizeAlert(
     reportedZoneId !== null &&
     reportedZoneName.toLowerCase() === reportedZoneId.toLowerCase() &&
     reportedZoneId === zoneId; // only silent if that id is also the one we trust
-  if (zone && !zoneNameIsJustTheId) {
+  if (zone && zone.id !== UNASSIGNED_ZONE_ID && !zoneNameIsJustTheId) {
     if (!reportedZoneName) {
       issue("zoneName", "missing", r.zoneName, zone.name, "Zone name missing; filled from the zone list");
     } else if (reportedZoneName !== zone.name) {

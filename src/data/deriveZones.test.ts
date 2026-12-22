@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import alertsData from "../mocks/data/alerts.json";
 import machinesData from "../mocks/data/machines.json";
 import zonesData from "../mocks/data/zones.json";
-import type { Machine, Zone } from "../types";
 import { buildMachineViews, buildZoneViews, countOpen, deriveZoneHealth } from "./deriveZones";
 import { buildLookups, normalizeAlert } from "./normalizeAlert";
-import type { CleanAlert, TelemetryReading } from "./types";
+import { normalizeList, normalizeMachine, normalizeZone } from "./normalizeStructure";
+import { UNASSIGNED_ZONE_ID, type CleanAlert, type TelemetryReading } from "./types";
 
-const machines = machinesData as unknown as Machine[];
-const zones = zonesData as unknown as Zone[];
+const zones = normalizeList(zonesData, normalizeZone, "zone").items;
+const zoneIds = new Set(zones.map((z) => z.id));
+const machines = normalizeList(machinesData, (r) => normalizeMachine(r, zoneIds), "machine").items;
 const lookups = buildLookups(machines, zones);
 const NOW = Date.parse("2025-09-14T12:00:00Z");
 const alerts = alertsData.map((a) => normalizeAlert(a, "api", lookups, NOW)!);
@@ -49,6 +50,11 @@ describe("deriveZoneHealth", () => {
     expect(deriveZoneHealth([machine("welder-02")], []).health).toBe("faulted");
     expect(deriveZoneHealth([running], [alert({ severity: "critical" })]).health).toBe("faulted");
     expect(deriveZoneHealth([running], [alert({ severity: "other" })]).health).toBe("faulted");
+  });
+
+  it("is degraded by a machine with an unknown status", () => {
+    const r = deriveZoneHealth([{ name: "Mystery", status: "unknown" }], []);
+    expect(r).toEqual({ health: "degraded", reasons: ["Mystery has an unknown status"] });
   });
 
   it("does not count acknowledged alerts", () => {
@@ -128,8 +134,37 @@ describe("buildZoneViews — default mock data", () => {
     expect(views.reduce((n, z) => n + z.machineCount, 0)).toBe(14);
   });
 
+  it("has no Unassigned zone when every machine has a known zone", () => {
+    expect(views.some((z) => z.unassigned)).toBe(false);
+  });
+
   it("assigns alt-006 to Assembly (machine's zone), not Welding", () => {
     expect(zone("assembly").openAlerts.info).toBe(1);
     expect(zone("welding").openAlerts).toEqual({ critical: 1, warning: 2, info: 0, other: 0, total: 3 });
+  });
+});
+
+describe("buildZoneViews — bad structural data", () => {
+  it("puts machines with an unknown zone into a synthetic Unassigned zone", () => {
+    const orphan = normalizeMachine({ ...machinesData[0], id: "orphan-1", zoneId: "basement" }, zoneIds)!;
+    const views = buildZoneViews(zones, buildMachineViews([...machines, orphan], new Map()), []);
+    const u = views.find((z) => z.id === UNASSIGNED_ZONE_ID)!;
+    expect(u).toMatchObject({ name: "Unassigned", unassigned: true, health: "unknown", machineCount: 1 });
+    expect(views.reduce((n, z) => n + z.machineCount, 0)).toBe(15); // nothing disappeared
+  });
+
+  it("does not flag a health mismatch when the API health is unknown", () => {
+    const zone = normalizeZone({ id: "z", name: "Z", health: "???", machineCount: 0 })!;
+    const [view] = buildZoneViews([zone], [], []);
+    expect(view.health).toBe("unknown");
+    expect(view.healthMismatch).toBe(false);
+    expect(view.issues.map((i) => i.field)).toEqual(["health"]);
+  });
+
+  it("skips the count comparison when the reported count is invalid", () => {
+    const zone = normalizeZone({ id: "z", name: "Z", health: "healthy", machineCount: "four" })!;
+    const [view] = buildZoneViews([zone], [], []);
+    expect(view.reportedMachineCount).toBeNull();
+    expect(view.issues.map((i) => i.field)).toEqual(["machineCount"]); // only the invalid-count issue
   });
 });

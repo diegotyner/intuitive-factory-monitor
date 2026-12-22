@@ -271,7 +271,7 @@ function ZonesTab() {
 function MachinesTab() {
   const data = useFloorData();
   const { now } = useFeedStatus();
-  const fmt = (n: number) => n.toFixed(1);
+  const fmt = (n: number | null) => (n === null ? "—" : n.toFixed(1));
   return (
     <Box overflowX="auto">
       <Table size="sm">

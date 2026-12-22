@@ -11,11 +11,12 @@ import { useAlerts } from "../hooks/useAlerts";
 import { useFactoryStatus } from "../hooks/useFactoryStatus";
 import { useMachines } from "../hooks/useMachines";
 import { useZones } from "../hooks/useZones";
-import type { FactoryStatus, Machine } from "../types";
+import type { FactoryStatus } from "../types";
 import { buildMachineViews, buildZoneViews, countOpen } from "./deriveZones";
 import { liveStore, type LiveAlertRecord } from "./liveStore";
 import { buildLookups, normalizeAlert, type Lookups } from "./normalizeAlert";
-import type { AlertCounts, CleanAlert, DataIssue, MachineView, ZoneView } from "./types";
+import { normalizeList, normalizeMachine, normalizeZone } from "./normalizeStructure";
+import type { AlertCounts, CleanAlert, DataIssue, MachineStatus, MachineView, ZoneView } from "./types";
 
 /**
  * Pure: raw REST alerts + raw live alerts → one deduplicated CleanAlert list.
@@ -70,9 +71,9 @@ export interface FloorData {
   totals: {
     /** counted from the machine list */
     machines: number;
-    /** counted from the zone list */
+    /** counted from the zone list (excludes the synthetic Unassigned zone) */
     zones: number;
-    machinesByStatus: Record<Machine["status"], number>;
+    machinesByStatus: Record<MachineStatus, number>;
     openAlerts: AlertCounts;
     acknowledgedAlerts: number;
   };
@@ -86,7 +87,9 @@ export function useFloorData(): FloorData {
   const zonesQ = useZones();
   const statusQ = useFactoryStatus();
   const alertsQ = useAlerts();
-  const machinesQ = useMachines(zonesQ.data?.map((z) => z.id));
+  // Validate zones first: machine requests use only clean zone ids.
+  const cleanZones = useMemo(() => normalizeList(zonesQ.data, normalizeZone, "zone"), [zonesQ.data]);
+  const machinesQ = useMachines(zonesQ.data !== undefined ? cleanZones.items.map((z) => z.id) : undefined);
   const live = useSyncExternalStore(liveStore.subscribe, liveStore.getSnapshot);
 
   // usePendingAcknowledgements returns a new Set every render; key it by contents
@@ -95,7 +98,20 @@ export function useFloorData(): FloorData {
   const pendingKey = [...pendingSet].sort().join("|");
   const pendingAckIds = useMemo(() => pendingSet, [pendingKey]);
 
-  const lookups = useMemo(() => buildLookups(machinesQ.data, zonesQ.data), [machinesQ.data, zonesQ.data]);
+  // Everything downstream (alerts included) uses the clean lists.
+  const cleanMachines = useMemo(() => {
+    const known = zonesQ.data !== undefined ? new Set(cleanZones.items.map((z) => z.id)) : null;
+    return normalizeList(machinesQ.data, (raw) => normalizeMachine(raw, known), "machine");
+  }, [machinesQ.data, zonesQ.data, cleanZones]);
+
+  const lookups = useMemo(
+    () =>
+      buildLookups(
+        machinesQ.data !== undefined ? cleanMachines.items : undefined,
+        zonesQ.data !== undefined ? cleanZones.items : undefined
+      ),
+    [cleanMachines, cleanZones, machinesQ.data, zonesQ.data]
+  );
 
   const alertResult = useMemo(
     () => buildAlertList(alertsQ.data, live.alerts, lookups, pendingAckIds),
@@ -103,18 +119,19 @@ export function useFloorData(): FloorData {
   );
 
   const machines = useMemo(
-    () => buildMachineViews(machinesQ.data ?? [], live.telemetry),
-    [machinesQ.data, live.telemetry]
+    () => buildMachineViews(cleanMachines.items, live.telemetry),
+    [cleanMachines, live.telemetry]
   );
 
   const zones = useMemo(
-    () => buildZoneViews(zonesQ.data ?? [], machines, alertResult.alerts),
-    [zonesQ.data, machines, alertResult.alerts]
+    () => buildZoneViews(cleanZones.items, machines, alertResult.alerts),
+    [cleanZones, machines, alertResult.alerts]
   );
 
   const derived = useMemo(() => {
-    const machinesByStatus: Record<Machine["status"], number> = { running: 0, idle: 0, error: 0, maintenance: 0 };
-    for (const m of machines) if (m.status in machinesByStatus) machinesByStatus[m.status]++;
+    const machinesByStatus: Record<MachineStatus, number> = { running: 0, idle: 0, error: 0, maintenance: 0, unknown: 0 };
+    for (const m of machines) machinesByStatus[m.status]++;
+    const realZoneCount = cleanZones.items.length;
     const openAlerts = countOpen(alertResult.alerts);
 
     const datasetIssues: DataIssue[] = [];
@@ -127,14 +144,16 @@ export function useFloorData(): FloorData {
         note: `Status reports ${status.totalMachines} machines; ${machines.length} in the machine list`,
       });
     }
-    if (status && zonesQ.data && status.zoneCount !== zonesQ.data.length) {
+    if (status && zonesQ.data && status.zoneCount !== realZoneCount) {
       datasetIssues.push({
         field: "status.zoneCount",
         received: status.zoneCount,
-        used: zonesQ.data.length,
-        note: `Status reports ${status.zoneCount} zones; ${zonesQ.data.length} in the zone list`,
+        used: realZoneCount,
+        note: `Status reports ${status.zoneCount} zones; ${realZoneCount} in the zone list`,
       });
     }
+    datasetIssues.push(...cleanZones.issues, ...cleanMachines.issues);
+    for (const m of machines) datasetIssues.push(...m.issues);
     if (alertResult.notAList) {
       datasetIssues.push({ field: "alerts", received: alertsQ.data, used: [], note: "Alerts response was not a list" });
     }
@@ -154,19 +173,19 @@ export function useFloorData(): FloorData {
         note: `Duplicate alert ids from the API (kept the first): ${alertResult.duplicateIds.join(", ")}`,
       });
     }
-    for (const z of zones) datasetIssues.push(...z.issues);
+    for (const z of zones) if (!z.unassigned) datasetIssues.push(...z.issues);
 
     return {
       totals: {
         machines: machines.length,
-        zones: zones.length,
+        zones: realZoneCount,
         machinesByStatus,
         openAlerts,
         acknowledgedAlerts: alertResult.alerts.length - openAlerts.total,
       },
       datasetIssues,
     };
-  }, [machines, zones, alertResult, statusQ.data, machinesQ.data, zonesQ.data, alertsQ.data]);
+  }, [machines, zones, alertResult, statusQ.data, machinesQ.data, zonesQ.data, alertsQ.data, cleanZones, cleanMachines]);
 
   return {
     isLoading: zonesQ.isLoading || machinesQ.isLoading || alertsQ.isLoading,
